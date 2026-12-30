@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 pub enum Phase {
     Working,
     Paused,
+
+
     Observing,
 }
 
@@ -352,4 +354,38 @@ impl TimerState {
 pub enum PhaseTransition {
     EnterReminding,
     EnterRestSuccess,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn working_deadline_triggers_reminding() {
+        let mut t = TimerState::new(1, 30, "default".into());
+        t.work_elapsed = Duration::from_secs(60);
+        t.segment_started = None;
+        t.phase = Phase::Working;
+        assert!(matches!(t.tick(), Some(PhaseTransition::EnterReminding)));
+    }
+
+    #[test]
+    fn reminding_advances_to_observing_after_grace() {
+        let mut t = TimerState::new(20, 30, "default".into());
+        t.start_reminding();
+        assert!(t.tick().is_none());
+        thread::sleep(Duration::from_millis(2100));
+        assert!(matches!(t.tick(), Some(PhaseTransition::EnterObserving)));
+    }
+
+    #[test]
+    fn observing_idle_triggers_happy_exit() {
+        let mut t = TimerState::new(20, 1, "default".into());
+        t.start_reminding();
+        t.enter_observing();
+        thread::sleep(Duration::from_millis(1100));
+        assert!(matches!(t.tick(), Some(PhaseTransition::EnterHappyExit)));
+    }
 }

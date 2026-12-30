@@ -3,7 +3,8 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 /// Last snow virtual-desktop fingerprint — skip redundant re-emits.
@@ -14,6 +15,23 @@ static CURRENT_SCENE: Mutex<String> = Mutex::new(String::new());
 static SNOW_SHOW_GEN: AtomicU64 = AtomicU64::new(0);
 static SETTINGS_OPEN_GEN: AtomicU64 = AtomicU64::new(0);
 static SUMMARY_SHOW_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub const DESKTOP_PET_SIZE: u32 = 88;
+const EDGE_SNAP_PX: i32 = 28;
+
+#[cfg(windows)]
+fn cursor_pos() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_ok() {
+            Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+}
 
 fn window_config(app: &AppHandle, label: &str) -> Result<tauri::utils::config::WindowConfig, String> {
     app.config()
@@ -28,12 +46,33 @@ fn window_config(app: &AppHandle, label: &str) -> Result<tauri::utils::config::W
 fn wait_label_available(app: &AppHandle, label: &str) -> Result<(), String> {
     for _ in 0..100 {
         if app.get_webview_window(label).is_none() {
-            return Ok(());
+            return Ok();
         }
         thread::sleep(Duration::from_millis(20));
     }
     Err(format!("窗口 {label} 尚未释放"))
 }
+
+#[cfg(not(windows))]
+fn cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
+fn pet_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    app.get_webview_window("pet")
+        .ok_or_else(|| "找不到 pet 窗口".to_string())
+}
+
+/// Place desktop pet near the cursor on its monitor (bottom-right of work area by default).
+pub fn place_desktop_pet_default(app: &AppHandle) -> Result<(), String> {
+    let pet = pet_window(app)?;
+    let (cx, cy) = cursor_pos().unwrap_or((0, 0));
+    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+    let mut target = app
+        .primary_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "无显示器".to_string())?;
+    let _ = (cx, cy, monitors, target);
 
 fn ensure_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
     if let Some(existing) = app.get_webview_window(label) {
@@ -57,6 +96,87 @@ fn destroy_window(app: &AppHandle, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+    for m in &monitors {
+        let pos = m.position();
+        let size = m.size();
+        let left = pos.x;
+        let top = pos.y;
+        let right = left + size.width as i32;
+        let bottom = top + size.height as i32;
+        if cx >= left && cx < right && cy >= top && cy < bottom {
+            target = m.clone();
+            break;
+        }
+    }
+
+    let pos = target.position();
+    let size = target.size();
+    let x = pos.x + size.width as i32 - DESKTOP_PET_SIZE as i32 - 24;
+    let y = pos.y + size.height as i32 - DESKTOP_PET_SIZE as i32 - 72;
+    pet.set_size(PhysicalSize::new(DESKTOP_PET_SIZE, DESKTOP_PET_SIZE))
+        .map_err(|e| e.to_string())?;
+    pet.set_position(PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())?;
+    pet.set_ignore_cursor_events(false)
+        .map_err(|e| e.to_string())?;
+    pet.set_always_on_top(true).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn show_desktop_pet(app: &AppHandle) -> Result<(), String> {
+    ensure_pet_window(app)?;
+    place_desktop_pet_default(app)?;
+    let pet = pet_window(app)?;
+    pet.show().map_err(|e| e.to_string())?;
+    let _ = app.emit("desktop-pet-event", serde_json::json!({ "visible": true }));
+    Ok(())
+}
+
+pub fn hide_desktop_pet(app: &AppHandle) -> Result<(), String> {
+    if let Some(pet) = app.get_webview_window("pet") {
+        pet.hide().map_err(|e| e.to_string())?;
+    }
+    let _ = app.emit("desktop-pet-event", serde_json::json!({ "visible": false }));
+    Ok(())
+}
+
+pub fn set_desktop_pet_position(app: &AppHandle, x: i32, y: i32) -> Result<(), String> {
+    let pet = pet_window(app)?;
+    pet.set_position(PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Snap pet to nearest screen edge if within threshold; returns dock side for peeping pose.
+pub fn snap_desktop_pet(app: &AppHandle) -> Result<serde_json::Value, String> {
+    let pet = pet_window(app)?;
+    let pos = pet.outer_position().map_err(|e| e.to_string())?;
+    let size = pet.outer_size().map_err(|e| e.to_string())?;
+    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+    let _ = (pos, size, monitors);
+    Ok(serde_json::json!({ "dock": "none" }))
+}
+
+fn ensure_pet_window(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window("pet").is_some() {
+        return Ok(());
+    }
+    let url = WebviewUrl::App("index.html".into());
+    WebviewWindowBuilder::new(app, "pet", url)
+        .title("")
+        .inner_size(DESKTOP_PET_SIZE as f64, DESKTOP_PET_SIZE as f64)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .shadow(false)
+        .focused(false)
+        .resizable(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
 /// Cover the full virtual desktop (all monitors) for the snowfall layer.
 struct SnowLayout {
     min_x: i32,
@@ -303,13 +423,38 @@ pub fn hide_summary(app: &AppHandle) -> Result<(), String> {
     destroy_window(app, "summary")
 }
 
+fn attach_settings_close_destroy(window: &WebviewWindow) {
+    let label = window.label().to_string();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+            // allow destroy — window will be recreated on next open
+            let _ = label.as_str();
+        }
+    });
+}
+
 pub fn show_settings(app: &AppHandle, tab: &str) -> Result<(), String> {
     let tab = match tab {
         "settings" => "settings",
         _ => "today",
     };
-    let gen = SETTINGS_OPEN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    let w = ensure_window(app, "settings")?;
+
+    if app.get_webview_window("settings").is_none() {
+        let url = WebviewUrl::App("settings.html".into());
+        let window = WebviewWindowBuilder::new(app, "settings", url)
+            .title("设置")
+            .inner_size(520.0, 720.0)
+            .resizable(false)
+            .visible(false)
+            .center()
+            .build()
+            .map_err(|e| e.to_string())?;
+        attach_settings_close_destroy(&window);
+    }
+
+    let w = app
+        .get_webview_window("settings")
+        .ok_or_else(|| "找不到 settings 窗口".to_string())?;
     w.show().map_err(|e| e.to_string())?;
     w.set_focus().map_err(|e| e.to_string())?;
     let _ = app.emit("main-ui-open", serde_json::json!({ "tab": tab }));

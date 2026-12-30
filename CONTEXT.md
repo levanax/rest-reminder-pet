@@ -1,6 +1,6 @@
 # Rest Reminder Pet
 
-Win11 桌面休息提醒上下文：在工作一段时间后，用全屏景致提醒用户休息，并根据是否停止键鼠操作判断休息是否成功。
+Win11 桌面休息提醒：工作一段时间后，用全屏景致提醒用户休息，并根据是否停止键鼠操作判断休息是否成功；可选常驻桌宠浮窗。
 
 ## Language
 
@@ -9,11 +9,11 @@ Win11 桌面休息提醒上下文：在工作一段时间后，用全屏景致�
 _Avoid_: Timer（泛指）、番茄钟
 
 **Reminder**:
-工作时长到点后出现的休息提醒过程，覆盖全部显示器展示 ReminderScene。
+工作时长到点后出现的休息提醒过程，覆盖全部显示器展示 ReminderScene；现不播放角色爬下动画。
 _Avoid_: 通知、弹窗、Toast
 
 **ObservationWindow**:
-Reminder 开始后的观察时段；须连续无 Activity 达到设定秒数才算休息成功。期间出现 Activity 只重置连续空闲，不结束 Reminder。
+Reminder 展示后的观察时段；须连续无 Activity 达到设定秒数才算休息成功。期间出现 Activity 只重置连续空闲，不结束 Reminder。
 _Avoid_: 冷却、宽限期
 
 **RestDelay**:
@@ -33,7 +33,7 @@ _Avoid_: 日志条目
 _Avoid_: 通知、弹窗、Toast
 
 **MainWindow**:
-托盘打开的主界面：默认「今日」Tab（KPI + 完成率 + 当日时刻条 + 事件列表），第二 Tab「设置」。关闭后销毁 WebView，再次打开时重建。
+托盘打开的主界面：默认「今日」Tab（KPI + 完成率 + 当日时间轴 + 事件列表），第二 Tab「设置」。关闭时销毁 WebView 以节省内存，可从托盘再次创建。
 _Avoid_: 仪表盘
 
 **SessionLock**:
@@ -44,8 +44,12 @@ _Avoid_: 空闲、Away
 观察期内被认定为「仍在操作」的输入：键盘按下、鼠标移动、鼠标按键、滚轮。
 _Avoid_: 事件、输入（过宽）
 
+**DesktopPet**:
+可拖动的常驻小浮窗；可贴边并以偷看姿态朝向屏幕中央；设置可开关；内存占用过高时可自动关闭。
+_Avoid_: 猫咪形象、CharacterPack 动画
+
 **ReminderScene**:
-Reminder 期间覆盖全部显示器的景致层（下雪 Snow、雨雾玻璃 RainGlass、玻璃下雨 RainStreak、百叶窗 Blinds）；点击穿透；配置可为固定或随机；须连续无键鼠达到 ObservationWindow 才结束，否则一直持续。结束后销毁该 WebView。
+Reminder 期间覆盖全部显示器的景致层（下雪 Snow、雨雾玻璃 RainGlass、玻璃下雨 RainStreak、百叶窗 Blinds、水帘 WaterFlow）；点击穿透；配置可为固定或随机；须连续无键鼠达到 ObservationWindow 才结束，否则一直持续。
 _Avoid_: 天气特效、粒子
 
 **SnowScene**:
@@ -63,3 +67,7 @@ _Avoid_: 暴雨粒子、天气模拟
 **BlindsScene**:
 ReminderScene 的百叶窗子类型；叶片以打开状态先从顶部放下，短暂停留后缓慢合拢遮光。
 _Avoid_: 窗帘、卷帘、滤镜
+
+**WaterFlowScene**:
+ReminderScene 的水帘子类型；自屏幕顶缘流下的水流由细到粗、由少到多。
+_Avoid_: 瀑布滤镜、下雨特效

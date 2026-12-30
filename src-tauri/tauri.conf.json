@@ -13,6 +13,21 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "pet",
+        "title": "",
+        "url": "index.html",
+        "width": 88,
+        "height": 88,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "shadow": false,
+        "focus": false
+      },
+      {
         "label": "snow",
         "create": false,
         "title": "Rest Reminder — Scene",
@@ -47,10 +62,10 @@
       {
         "label": "settings",
         "create": false,
-        "title": "休息提醒",
+        "title": "设置",
         "url": "settings.html",
         "width": 520,
-        "height": 680,
+        "height": 720,
         "resizable": false,
         "visible": false,
         "center": true

@@ -6,8 +6,13 @@ type AppConfig = {
   workMinutes: number;
   observationSeconds: number;
   reminderScene?: string;
+  characterPack?: string;
+  displayMaxPx?: number;
   autostart: boolean;
   snowSeconds?: number;
+  desktopPetEnabled?: boolean;
+  desktopPetMemoryGuard?: boolean;
+  desktopPetMemoryThreshold?: number;
 };
 
 type TabId = "today" | "settings";
@@ -25,14 +30,59 @@ root.innerHTML = `
         </div>
         <button type="button" class="ghost" id="togglePause">暂停计时</button>
       </div>
+    </header>
+    <div class="settings main-shell liquid-glass enter">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" data-tab="today" id="tab-today">今日</button>
+        <button type="button" class="tab" role="tab" data-tab="settings" id="tab-settings">设置</button>
+      </div>
+      <section class="panel" id="panel-today" role="tabpanel"></section>
+      <section class="panel" id="panel-settings" role="tabpanel" hidden>
+        <p class="sub">工作时长、提醒景致与桌宠。关闭本窗口会销毁界面以节省内存，可从托盘再次打开。</p>
+        <div class="field">
+          <label for="workMinutes">工作时长（分钟）</label>
+          <input id="workMinutes" type="number" min="1" max="180" />
+        </div>
+        <div class="field">
+          <label for="observationSeconds">连续无键鼠才算休息成功（秒）</label>
+          <input id="observationSeconds" type="number" min="10" max="120" />
+          <span class="sub" style="margin:0">有操作会重新计时；未达标前景致一直持续</span>
+        </div>
+        <div class="field">
+          <label for="reminderScene">提醒景致</label>
+          <select id="reminderScene">
+            <option value="random">随机</option>
+            <option value="snow">下雪</option>
+            <option value="rainGlass">玻璃起雾</option>
+            <option value="rainStreak">玻璃下雨</option>
+            <option value="blinds">百叶窗</option>
+            <option value="waterFlow">水帘</option>
+          </select>
+          <span class="sub" style="margin:0">默认随机；每次提醒开始时决定，中途不切换</span>
+        </div>
+        <div class="field glass-card">
+          <label class="row" for="desktopPetEnabled">
+            <input id="desktopPetEnabled" type="checkbox" />
+            显示桌面宠物
+          </label>
+          <span class="sub" style="margin:0">可拖动，靠近边缘会贴边偷看</span>
+        </div>
+      </div>
       <div class="tabs" role="tablist">
         <button type="button" class="tab" role="tab" data-tab="today" id="tab-today" aria-selected="true">今日</button>
         <button type="button" class="tab" role="tab" data-tab="settings" id="tab-settings" aria-selected="false">设置</button>
       </div>
     </header>
 
-    <div class="app-body">
-      <section class="panel" id="panel-today" role="tabpanel"></section>
+      <div class="field glass-card">
+        <label class="row" for="desktopPetMemoryGuard">
+          <input id="desktopPetMemoryGuard" type="checkbox" />
+          内存过高时自动关闭桌宠
+        </label>
+        <label for="desktopPetMemoryThreshold">内存阈值（%）</label>
+        <input id="desktopPetMemoryThreshold" type="number" min="50" max="99" />
+        <span class="sub" style="margin:0">默认 85；关闭后不会自动再开，需手动开启</span>
+      </div>
 
       <section class="panel" id="panel-settings" role="tabpanel" hidden>
         <p class="sub">改完后点保存。立即提醒可马上看一次景致。</p>
@@ -82,23 +132,16 @@ const panelSettings = document.getElementById("panel-settings")!;
 const workMinutes = document.getElementById("workMinutes") as HTMLInputElement;
 const observationSeconds = document.getElementById("observationSeconds") as HTMLInputElement;
 const reminderScene = document.getElementById("reminderScene") as HTMLSelectElement;
+const desktopPetEnabled = document.getElementById("desktopPetEnabled") as HTMLInputElement;
+const desktopPetMemoryGuard = document.getElementById(
+  "desktopPetMemoryGuard",
+) as HTMLInputElement;
+const desktopPetMemoryThreshold = document.getElementById(
+  "desktopPetMemoryThreshold",
+) as HTMLInputElement;
 const autostart = document.getElementById("autostart") as HTMLInputElement;
 const status = document.getElementById("status")!;
-const timerCard = document.getElementById("timerCard")!;
-const timerState = document.getElementById("timerState")!;
-const timerRemain = document.getElementById("timerRemain")!;
-const timerHint = document.getElementById("timerHint")!;
-const togglePause = document.getElementById("togglePause") as HTMLButtonElement;
-
-type TimerStatus = {
-  phase: "working" | "paused" | "observing";
-  paused: boolean;
-  held: boolean;
-  workElapsedSecs: number;
-  workRemainingSecs: number;
-  observationRemainingSecs: number;
-  pauseAutoResumeRemainingSecs: number;
-};
+const shell = root.querySelector(".liquid-glass") as HTMLElement;
 
 let currentTab: TabId = "today";
 let cachedCfg: AppConfig | null = null;
@@ -190,8 +233,13 @@ async function load() {
   workMinutes.value = String(cfg.workMinutes);
   observationSeconds.value = String(cfg.observationSeconds);
   reminderScene.value = cfg.reminderScene || "random";
+  desktopPetEnabled.checked = cfg.desktopPetEnabled !== false;
+  desktopPetMemoryGuard.checked = cfg.desktopPetMemoryGuard !== false;
+  desktopPetMemoryThreshold.value = String(cfg.desktopPetMemoryThreshold ?? 85);
   autostart.checked = !!cfg.autostart;
+  apiKey.value = cfg.wanxiang?.apiKey || "";
   setTab(currentTab);
+  requestAnimationFrame(() => shell.classList.add("enter-active"));
 }
 
 document.getElementById("tab-today")!.addEventListener("click", () => setTab("today"));
@@ -203,7 +251,16 @@ document.getElementById("save")!.addEventListener("click", async () => {
       workMinutes: Number(workMinutes.value),
       observationSeconds: Number(observationSeconds.value),
       reminderScene: reminderScene.value || "random",
+      characterPack: cachedCfg?.characterPack || "default",
+      displayMaxPx: cachedCfg?.displayMaxPx ?? 96,
       autostart: autostart.checked,
+      desktopPetEnabled: desktopPetEnabled.checked,
+      desktopPetMemoryGuard: desktopPetMemoryGuard.checked,
+      desktopPetMemoryThreshold: Number(desktopPetMemoryThreshold.value) || 85,
+      wanxiang: {
+        apiKey: apiKey.value.trim() || null,
+        endpoint: null,
+      },
     };
     await invoke("save_app_config", { cfg });
     cachedCfg = cfg;
@@ -236,8 +293,11 @@ togglePause.addEventListener("click", async () => {
     setStatus(String(e), "error");
   }
 });
-
 void listen<{ tab?: string }>("main-ui-open", (e) => {
+  shell.classList.remove("enter-active");
+  void shell.offsetWidth;
+  shell.classList.add("enter");
+  requestAnimationFrame(() => shell.classList.add("enter-active"));
   const tab = e.payload?.tab === "settings" ? "settings" : "today";
   setTab(tab);
   if (tab === "today") void refreshToday();
@@ -246,6 +306,16 @@ void listen<{ tab?: string }>("main-ui-open", (e) => {
 
 void listen<TimerStatus>("timer-status", (e) => {
   renderTimerStatus(e.payload);
+});
+
+void listen<{ memoryPercent?: number }>("desktop-pet-memory-closed", (e) => {
+  desktopPetEnabled.checked = false;
+  const pct = e.payload?.memoryPercent;
+  setStatus(
+    pct != null ? `系统内存约 ${Math.round(pct)}%，桌宠已关闭` : "内存过高，桌宠已关闭",
+    "error",
+  );
+  setTab("settings");
 });
 
 void load().catch((e) => setStatus(String(e), "error"));

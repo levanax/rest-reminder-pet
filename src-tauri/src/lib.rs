@@ -9,8 +9,9 @@ use config::{load_config, normalize_reminder_scene, save_config, AppConfig};
 use daily_stats::{DailyRestStats, SummaryPayload};
 use input_hook::start_input_hook;
 use overlay::{
-    hide_snow, hide_summary, refresh_snow_layout, refresh_snow_layout_if_changed, show_settings,
-    show_snow, show_summary, spawn_show_settings,
+    hide_desktop_pet, hide_snow, hide_summary, refresh_snow_layout, refresh_snow_layout_if_changed,
+    set_desktop_pet_position, show_desktop_pet, show_settings, show_snow, show_summary,
+    snap_desktop_pet, spawn_show_settings,
 };
 use session_lock::start_session_watch;
 use std::sync::{Arc, Mutex};
@@ -33,6 +34,8 @@ struct AppState {
     tray_pause: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_resume: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_icon_paused: Mutex<Option<bool>>,
+    /// User enabled desktop pet, but memory guard forced it off until re-enabled.
+    desktop_pet_forced_off: Mutex<bool>,
 }
 
 fn format_mmss(total_secs: u64) -> String {
@@ -150,23 +153,35 @@ fn resolve_reminder_scene(pref: &str) -> String {
         "rainGlass" => "rainGlass".into(),
         "rainStreak" => "rainStreak".into(),
         "blinds" => "blinds".into(),
+        "waterFlow" => "waterFlow".into(),
         _ => {
-            // random among four scenes
             let n = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.subsec_nanos())
                 .unwrap_or(0);
-            match n % 4 {
+            match n % 5 {
                 0 => "snow".into(),
                 1 => "rainGlass".into(),
                 2 => "rainStreak".into(),
-                _ => "blinds".into(),
+                3 => "blinds".into(),
+                _ => "waterFlow".into(),
             }
         }
     }
 }
 
 fn begin_reminder(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let was_paused = {
+        let timer = state.timer.lock().map_err(|e| e.to_string())?;
+        timer.phase == Phase::Paused
+    };
+    *state
+        .was_paused_before_reminder
+        .lock()
+        .map_err(|e| e.to_string())? = was_paused;
+
+    // 允许在已提醒时再次调用（立即提醒）：先回到 Reminding 并重铺景致。
+    // 景致成功前不进入 Observing，避免「状态已是观察中但全屏层失败」后永远不再提醒。
     {
         let mut timer = state.timer.lock().map_err(|e| e.to_string())?;
         if timer.phase == Phase::Observing {
@@ -178,6 +193,7 @@ fn begin_reminder(app: &AppHandle, state: &AppState) -> Result<(), String> {
             .map_err(|e| e.to_string())? = timer.phase == Phase::Paused;
         timer.start_reminder();
     }
+
     let scene = resolve_reminder_scene(&load_config().reminder_scene);
     show_snow(app, &scene)?;
     sync_tray(app);
@@ -231,8 +247,112 @@ fn complete_rest_success(app: &AppHandle, state: &AppState) -> Result<(), String
     Ok(())
 }
 
+fn complete_happy_exit(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let payload = {
+        let mut timer = state.timer.lock().map_err(|e| e.to_string())?;
+        let delay_secs = timer.claim_success_delay();
+        drop(timer);
+        if let Some(secs) = delay_secs {
+            let mut stats = state.stats.lock().map_err(|e| e.to_string())?;
+            Some(stats.record_success(secs))
+        } else {
+            None
+        }
+    };
+    let was_paused = *state
+        .was_paused_before_reminder
+        .lock()
+        .map_err(|e| e.to_string())?;
+    {
+        let mut timer = state.timer.lock().map_err(|e| e.to_string())?;
+        // claim_success_delay already cleared reminder_active
+        timer.dismiss_to_working(was_paused);
+        let ev = timer.to_event(None);
+        emit_pet(app, &ev);
+    }
+    hide_snow(app)?;
+    if let Some(payload) = payload {
+        present_summary(app, &payload)?;
+    }
+    Ok(())
+}
+
 fn present_summary(app: &AppHandle, payload: &SummaryPayload) -> Result<(), String> {
     show_summary(app, payload)
+}
+
+fn apply_desktop_pet_visibility(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let cfg = load_config();
+    let forced = *state
+        .desktop_pet_forced_off
+        .lock()
+        .map_err(|e| e.to_string())?;
+    if cfg.desktop_pet_enabled && !forced {
+        show_desktop_pet(app)
+    } else {
+        hide_desktop_pet(app)
+    }
+}
+
+fn system_memory_percent() -> Option<f32> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{
+            GlobalMemoryStatusEx, MEMORYSTATUSEX,
+        };
+        unsafe {
+            let mut status = MEMORYSTATUSEX {
+                dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+                ..Default::default()
+            };
+            if GlobalMemoryStatusEx(&mut status).is_ok() {
+                return Some(status.dwMemoryLoad as f32);
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn start_memory_guard(app: AppHandle) {
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(5));
+        let cfg = load_config();
+        if !cfg.desktop_pet_memory_guard || !cfg.desktop_pet_enabled {
+            continue;
+        }
+        let Some(pct) = system_memory_percent() else {
+            continue;
+        };
+        if pct < cfg.desktop_pet_memory_threshold as f32 {
+            continue;
+        }
+        let Some(state) = app.try_state::<AppState>() else {
+            continue;
+        };
+        {
+            let Ok(mut forced) = state.desktop_pet_forced_off.lock() else {
+                continue;
+            };
+            if *forced {
+                continue;
+            }
+            *forced = true;
+        }
+        let _ = hide_desktop_pet(&app);
+        let _ = app.emit(
+            "desktop-pet-memory-closed",
+            serde_json::json!({ "memoryPercent": pct }),
+        );
+        // Persist disabled so restart also respects forced-off until user re-enables
+        let mut next = cfg;
+        next.desktop_pet_enabled = false;
+        let _ = save_config(&next);
+        let _ = app.emit("config-changed", &next);
+    });
 }
 
 #[tauri::command]
@@ -249,20 +369,43 @@ fn save_app_config(app: AppHandle, state: State<AppState>, cfg: AppConfig) -> Re
     let mut cfg = cfg;
     cfg.work_minutes = cfg.work_minutes.clamp(1, 180);
     cfg.observation_seconds = cfg.observation_seconds.clamp(10, 120);
+    cfg.display_max_px = cfg.display_max_px.clamp(48, 192);
+    cfg.desktop_pet_memory_threshold = cfg.desktop_pet_memory_threshold.clamp(50, 99);
     let existing = load_config();
-    // Settings UI does not edit snow duration or leftover display scale
     cfg.snow_seconds = existing.snow_seconds.clamp(30, 600);
     cfg.display_max_px = existing.display_max_px.clamp(48, 192);
     if cfg.reminder_scene.is_empty() {
         cfg.reminder_scene = existing.reminder_scene;
     }
     cfg.reminder_scene = normalize_reminder_scene(&cfg.reminder_scene);
+    if cfg.character_pack.is_empty() {
+        cfg.character_pack = existing.character_pack;
+    }
+    if cfg
+        .wanxiang
+        .endpoint
+        .as_ref()
+        .map(|s| s.is_empty())
+        .unwrap_or(true)
+    {
+        cfg.wanxiang.endpoint = existing.wanxiang.endpoint;
+        if cfg.wanxiang.endpoint.is_none() {
+            cfg.wanxiang.endpoint = config::WanxiangConfig::default().endpoint;
+        }
+    }
     save_config(&cfg)?;
     {
         let mut timer = state.timer.lock().map_err(|e| e.to_string())?;
         timer.apply_config(cfg.work_minutes, cfg.observation_seconds);
     }
+    if cfg.desktop_pet_enabled {
+        *state
+            .desktop_pet_forced_off
+            .lock()
+            .map_err(|e| e.to_string())? = false;
+    }
     let _ = sync_autostart(&app, cfg.autostart);
+    apply_desktop_pet_visibility(&app, &state)?;
     let _ = app.emit("config-changed", &cfg);
     sync_tray(&app);
     Ok(())
@@ -299,6 +442,22 @@ async fn remind_now(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
 }
 
 #[tauri::command]
+fn notify_action_done(
+    _app: AppHandle,
+    _state: State<AppState>,
+    _action: String,
+) -> Result<(), String> {
+    // Character actions removed; kept for API compatibility
+    Ok(())
+}
+
+#[tauri::command]
+fn get_status(state: State<AppState>) -> Result<TimerStatus, String> {
+    let timer = state.timer.lock().map_err(|e| e.to_string())?;
+    Ok(timer.status())
+}
+
+#[tauri::command]
 fn refresh_snow_layout_cmd(app: AppHandle) -> Result<(), String> {
     refresh_snow_layout(&app)
 }
@@ -316,6 +475,25 @@ async fn open_main_ui(app: AppHandle, tab: Option<String>) -> Result<(), String>
     show_settings(&app, &tab)
 }
 
+#[tauri::command]
+fn set_pet_position(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
+    set_desktop_pet_position(&app, x, y)
+}
+
+#[tauri::command]
+fn snap_pet(app: AppHandle) -> Result<serde_json::Value, String> {
+    snap_desktop_pet(&app)
+}
+
+#[tauri::command]
+fn get_pet_screen_pos(app: AppHandle) -> Result<serde_json::Value, String> {
+    let pet = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "找不到 pet 窗口".to_string())?;
+    let pos = pet.outer_position().map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "x": pos.x, "y": pos.y }))
+}
+
 fn sync_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
     let manager = app.autolaunch();
@@ -328,7 +506,7 @@ fn sync_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let show_settings_i = MenuItem::with_id(app, "settings", "打开设置", true, None::<&str>)?;
+    let show_settings_i = MenuItem::with_id(app, "settings", "打开主界面", true, None::<&str>)?;
     let pause_i = MenuItem::with_id(app, "pause", "暂停计时", true, None::<&str>)?;
     let resume_i = MenuItem::with_id(app, "resume", "继续计时", true, None::<&str>)?;
     let remind_i = MenuItem::with_id(app, "remind", "立即提醒", true, None::<&str>)?;
@@ -419,7 +597,9 @@ fn start_tick_loop(app: AppHandle, state_timer: Arc<Mutex<TimerState>>) {
             match transition {
                 Some(PhaseTransition::EnterReminding) => {
                     if let Some(state) = app.try_state::<AppState>() {
-                        let _ = begin_reminder(&app, state.inner());
+                        if let Err(err) = begin_reminder(&app, state.inner()) {
+                            eprintln!("begin_reminder failed: {err}");
+                        }
                     }
                 }
                 Some(PhaseTransition::EnterRestSuccess) => {
@@ -430,7 +610,6 @@ fn start_tick_loop(app: AppHandle, state_timer: Arc<Mutex<TimerState>>) {
                 None => {}
             }
 
-            // ~1s: RDP / 分辨率变化时重铺雪层，避免积雪底边漂在半空
             display_check_ticks = display_check_ticks.wrapping_add(1);
             if display_check_ticks % 4 == 0 {
                 let _ = refresh_snow_layout_if_changed(&app);
@@ -465,6 +644,7 @@ pub fn run() {
             tray_pause: Mutex::new(None),
             tray_resume: Mutex::new(None),
             tray_icon_paused: Mutex::new(None),
+            desktop_pet_forced_off: Mutex::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
@@ -477,10 +657,27 @@ pub fn run() {
             remind_now,
             refresh_snow_layout_cmd,
             get_daily_stats,
-            open_main_ui
+            open_main_ui,
+            set_pet_position,
+            snap_pet,
+            get_pet_screen_pos
         ])
         .setup(move |app| {
             setup_tray(app.handle())?;
+
+            if let Some(snow) = app.get_webview_window("snow") {
+                let _ = snow.set_ignore_cursor_events(true);
+            }
+            if let Some(summary) = app.get_webview_window("summary") {
+                let summary_hide = summary.clone();
+                summary.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = summary_hide.hide();
+                    }
+                });
+            }
+            // settings: allow destroy on close; recreated by show_settings
 
             let cfg = load_config();
             let _ = sync_autostart(app.handle(), cfg.autostart);
@@ -488,6 +685,11 @@ pub fn run() {
             start_input_hook(app.handle().clone(), Arc::clone(&timer));
             start_session_watch(app.handle().clone());
             start_tick_loop(app.handle().clone(), Arc::clone(&timer));
+            start_memory_guard(app.handle().clone());
+
+            if let Some(state) = app.try_state::<AppState>() {
+                let _ = apply_desktop_pet_visibility(app.handle(), state.inner());
+            }
 
             let boot_app = app.handle().clone();
             let demo = std::env::var("REST_REMINDER_DEMO")
