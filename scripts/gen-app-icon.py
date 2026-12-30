@@ -1,4 +1,4 @@
-"""Generate GitHub-Desktop-style black rounded-square + white sitting cat silhouette."""
+"""Generate a dark rounded-square app icon with a white pause mark."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,6 +12,14 @@ RADIUS = 220
 BG = (13, 17, 23, 255)
 FG = (255, 255, 255, 255)
 
+# Pause bars: wide enough to survive 16–32px tray scaling, with margin from the rounded corners.
+BAR_W = 176
+BAR_H = 500
+BAR_GAP = 120
+BAR_RADIUS = 40
+PAUSED_OUT = ROOT / "src-tauri" / "icons" / "icon-paused.png"
+PAUSED_BG = (92, 64, 24, 255)
+
 
 def rounded_rect_mask(size: int, radius: int) -> Image.Image:
     m = Image.new("L", (size, size), 0)
@@ -20,65 +28,48 @@ def rounded_rect_mask(size: int, radius: int) -> Image.Image:
     return m
 
 
-def draw_sitting_cat(draw: ImageDraw.ImageDraw) -> None:
-    """Continuous side-sitting cat facing left (original mark, not Octocat)."""
-    # Single outline path in icon coordinates (1024 canvas)
-    cat = [
-        (300, 390),  # neck/chest
-        (265, 300),
-        (250, 220),  # forehead
-        (235, 155),  # left ear tip
-        (295, 210),
-        (340, 195),
-        (385, 145),  # right ear tip
-        (400, 220),
-        (430, 280),  # muzzle
-        (445, 350),
-        (470, 400),  # shoulder
-        (560, 370),
-        (640, 390),  # back
-        (700, 430),
-        (735, 500),  # haunch top
-        (755, 580),
-        (730, 680),
-        (680, 740),  # hind
-        (600, 770),
-        (520, 780),  # belly / paws
-        (430, 775),
-        (360, 750),
-        (320, 700),
-        (300, 620),
-        (290, 520),
-        (295, 450),
-    ]
-    draw.polygon(cat, fill=FG)
-
-    # Tail as attached loop (overlaps haunch so no gap)
-    tail = [
-        (700, 470),
-        (780, 430),
-        (845, 470),
-        (860, 560),
-        (820, 640),
-        (750, 680),
-        (720, 640),
-        (760, 580),
-        (755, 520),
-        (720, 490),
-    ]
-    draw.polygon(tail, fill=FG)
+def draw_play_mark(draw: ImageDraw.ImageDraw) -> None:
+    # Right-pointing triangle: paused tray state should read as “可继续”.
+    draw.polygon([(392, 268), (392, 756), (748, 512)], fill=FG)
 
 
-def main() -> None:
-    layer = Image.new("RGBA", (SIZE, SIZE), BG)
+def make_icon(bg: tuple[int, int, int, int], draw_mark) -> Image.Image:
+    layer = Image.new("RGBA", (SIZE, SIZE), bg)
     mask = rounded_rect_mask(SIZE, RADIUS)
     base = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     base.paste(layer, (0, 0), mask)
-    draw = ImageDraw.Draw(base)
-    draw_sitting_cat(draw)
+    draw_mark(ImageDraw.Draw(base))
+    return base
+
+
+def draw_pause_mark(draw: ImageDraw.ImageDraw) -> None:
+    total_w = BAR_W * 2 + BAR_GAP
+    left = (SIZE - total_w) // 2
+    top = (SIZE - BAR_H) // 2
+    draw.rounded_rectangle(
+        (left, top, left + BAR_W, top + BAR_H),
+        radius=BAR_RADIUS,
+        fill=FG,
+    )
+    right = left + BAR_W + BAR_GAP
+    draw.rounded_rectangle(
+        (right, top, right + BAR_W, top + BAR_H),
+        radius=BAR_RADIUS,
+        fill=FG,
+    )
+
+
+def main() -> None:
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    base.save(OUT, "PNG")
+    working = make_icon(BG, draw_pause_mark)
+    paused = make_icon(PAUSED_BG, draw_play_mark)
+    working.save(OUT, "PNG")
+    paused.save(PAUSED_OUT, "PNG")
+    paused.resize((32, 32), Image.Resampling.LANCZOS).save(
+        OUT.parent / "32x32-paused.png", "PNG"
+    )
     print(f"wrote {OUT}")
+    print(f"wrote {PAUSED_OUT}")
 
 
 if __name__ == "__main__":

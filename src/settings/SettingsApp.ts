@@ -1,16 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
 import { renderTodayPanel, type DailyRestStats } from "./TodayPanel";
 
 type AppConfig = {
   workMinutes: number;
   observationSeconds: number;
   reminderScene?: string;
-  characterPack: string;
-  displayMaxPx: number;
   autostart: boolean;
-  wanxiang: { apiKey?: string | null; endpoint?: string | null };
   snowSeconds?: number;
 };
 
@@ -18,73 +14,66 @@ type TabId = "today" | "settings";
 
 const root = document.getElementById("app")!;
 root.innerHTML = `
-  <div class="settings main-shell">
-    <h1>Rest Reminder Pet</h1>
-    <div class="tabs" role="tablist">
-      <button type="button" class="tab" role="tab" data-tab="today" id="tab-today">今日</button>
-      <button type="button" class="tab" role="tab" data-tab="settings" id="tab-settings">设置</button>
-    </div>
-
-    <section class="panel" id="panel-today" role="tabpanel"></section>
-
-    <section class="panel" id="panel-settings" role="tabpanel" hidden>
-      <p class="sub">设置工作时长、提醒景致与桌宠形象。托盘可暂停、立即提醒或退出。</p>
-
-      <div class="field">
-        <label for="workMinutes">工作时长（分钟）</label>
-        <input id="workMinutes" type="number" min="1" max="180" />
-      </div>
-
-      <div class="field">
-        <label for="observationSeconds">连续无键鼠才算休息成功（秒）</label>
-        <input id="observationSeconds" type="number" min="10" max="120" />
-        <span class="sub" style="margin:0">有操作会重新计时；未达标前景致一直持续</span>
-      </div>
-
-      <div class="field">
-        <label for="reminderScene">提醒景致</label>
-        <select id="reminderScene">
-          <option value="random">随机</option>
-          <option value="snow">下雪</option>
-          <option value="rainGlass">玻璃起雾</option>
-          <option value="rainStreak">玻璃下雨</option>
-          <option value="blinds">百叶窗</option>
-        </select>
-        <span class="sub" style="margin:0">默认随机；每次提醒开始时决定，中途不切换</span>
-      </div>
-
-      <div class="field">
-        <label for="characterPack">形象包</label>
-        <div class="row">
-          <select id="characterPack" style="flex:1"></select>
-          <button type="button" class="ghost" id="importPack">导入</button>
+  <div class="app-shell">
+    <header class="app-header">
+      <h1>休息提醒</h1>
+      <div class="timer-card" id="timerCard" role="status" aria-live="polite">
+        <div>
+          <p class="timer-state" id="timerState">计时中</p>
+          <p class="timer-clock" id="timerRemain">--:--</p>
+          <p class="timer-hint" id="timerHint">剩余时间</p>
         </div>
+        <button type="button" class="ghost" id="togglePause">暂停计时</button>
       </div>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" data-tab="today" id="tab-today" aria-selected="true">今日</button>
+        <button type="button" class="tab" role="tab" data-tab="settings" id="tab-settings" aria-selected="false">设置</button>
+      </div>
+    </header>
 
-      <div class="field">
-        <label for="displayMaxPx">猫咪显示大小（像素）</label>
-        <input id="displayMaxPx" type="number" min="48" max="192" step="8" />
-        <span class="sub" style="margin:0">资源分辨率不变，仅缩放屏上显示；默认 96，范围 48–192</span>
-      </div>
+    <div class="app-body">
+      <section class="panel" id="panel-today" role="tabpanel"></section>
 
-      <div class="field">
-        <label class="row" for="autostart">
-          <input id="autostart" type="checkbox" />
-          登录 Windows 时启动（默认关闭）
-        </label>
-      </div>
+      <section class="panel" id="panel-settings" role="tabpanel" hidden>
+        <p class="sub">改完后点保存。立即提醒可马上看一次景致。</p>
 
-      <div class="field">
-        <label for="apiKey">阿里云万相 API Key</label>
-        <input id="apiKey" type="password" autocomplete="off" placeholder="仅保存在本机" />
-      </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="workMinutes">工作时长（分钟）</label>
+            <input id="workMinutes" type="number" min="1" max="180" />
+          </div>
+          <div class="field">
+            <label for="observationSeconds">连续静止（秒）</label>
+            <input id="observationSeconds" type="number" min="10" max="120" />
+          </div>
+        </div>
+        <p class="field-note">须连续无键鼠达到该秒数才算休息成功；中途有操作会重新计时。</p>
 
-      <div class="actions">
-        <button type="button" class="primary" id="save">保存</button>
-        <button type="button" class="ghost" id="remind">立即提醒</button>
-      </div>
-      <div class="status" id="status"></div>
-    </section>
+        <div class="field">
+          <label for="reminderScene">提醒景致</label>
+          <select id="reminderScene">
+            <option value="random">随机</option>
+            <option value="snow">下雪</option>
+            <option value="rainGlass">玻璃起雾</option>
+            <option value="rainStreak">玻璃下雨</option>
+            <option value="blinds">百叶窗</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="row" for="autostart">
+            <input id="autostart" type="checkbox" />
+            登录 Windows 时启动
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="primary" id="save">保存</button>
+          <button type="button" class="ghost" id="remind">立即提醒</button>
+        </div>
+        <div class="status" id="status"></div>
+      </section>
+    </div>
   </div>
 `;
 
@@ -93,14 +82,78 @@ const panelSettings = document.getElementById("panel-settings")!;
 const workMinutes = document.getElementById("workMinutes") as HTMLInputElement;
 const observationSeconds = document.getElementById("observationSeconds") as HTMLInputElement;
 const reminderScene = document.getElementById("reminderScene") as HTMLSelectElement;
-const characterPack = document.getElementById("characterPack") as HTMLSelectElement;
-const displayMaxPx = document.getElementById("displayMaxPx") as HTMLInputElement;
 const autostart = document.getElementById("autostart") as HTMLInputElement;
-const apiKey = document.getElementById("apiKey") as HTMLInputElement;
 const status = document.getElementById("status")!;
+const timerCard = document.getElementById("timerCard")!;
+const timerState = document.getElementById("timerState")!;
+const timerRemain = document.getElementById("timerRemain")!;
+const timerHint = document.getElementById("timerHint")!;
+const togglePause = document.getElementById("togglePause") as HTMLButtonElement;
+
+type TimerStatus = {
+  phase: "working" | "paused" | "observing";
+  paused: boolean;
+  held: boolean;
+  workElapsedSecs: number;
+  workRemainingSecs: number;
+  observationRemainingSecs: number;
+  pauseAutoResumeRemainingSecs: number;
+};
 
 let currentTab: TabId = "today";
 let cachedCfg: AppConfig | null = null;
+
+function formatMmss(totalSecs: number): string {
+  const secs = Math.max(0, Math.floor(totalSecs));
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function renderTimerStatus(s: TimerStatus) {
+  timerCard.classList.toggle("paused", s.paused || s.held);
+  timerCard.classList.toggle("observing", s.phase === "observing");
+  if (s.held) {
+    timerState.textContent = "锁屏或睡眠中";
+    timerRemain.textContent = formatMmss(s.workRemainingSecs);
+    timerHint.textContent = s.paused
+      ? `${formatMmss(s.pauseAutoResumeRemainingSecs)} 后自动继续`
+      : "计时已暂停";
+    togglePause.textContent = "继续计时";
+    togglePause.disabled = true;
+    return;
+  }
+  if (s.phase === "observing") {
+    timerState.textContent = "休息观察中";
+    timerRemain.textContent = formatMmss(s.observationRemainingSecs);
+    timerHint.textContent = "还需保持静止";
+    togglePause.textContent = "暂停计时";
+    togglePause.disabled = true;
+    return;
+  }
+  if (s.paused) {
+    timerState.textContent = "已暂停";
+    timerRemain.textContent = formatMmss(s.workRemainingSecs);
+    timerHint.textContent = `${formatMmss(s.pauseAutoResumeRemainingSecs)} 后自动继续`;
+    togglePause.textContent = "继续计时";
+    togglePause.disabled = false;
+    return;
+  }
+  timerState.textContent = "计时中";
+  timerRemain.textContent = formatMmss(s.workRemainingSecs);
+  timerHint.textContent = "剩余时间";
+  togglePause.textContent = "暂停计时";
+  togglePause.disabled = false;
+}
+
+async function refreshTimerStatus() {
+  try {
+    const next = await invoke<TimerStatus>("get_status");
+    renderTimerStatus(next);
+  } catch {
+    /* window may be closing */
+  }
+}
 
 function setStatus(msg: string, kind: "" | "ok" | "error" = "") {
   status.textContent = msg;
@@ -112,23 +165,13 @@ function setTab(tab: TabId) {
   const isToday = tab === "today";
   panelToday.hidden = !isToday;
   panelSettings.hidden = isToday;
-  document.getElementById("tab-today")!.classList.toggle("active", isToday);
-  document.getElementById("tab-settings")!.classList.toggle("active", !isToday);
+  const todayTab = document.getElementById("tab-today")!;
+  const settingsTab = document.getElementById("tab-settings")!;
+  todayTab.classList.toggle("active", isToday);
+  settingsTab.classList.toggle("active", !isToday);
+  todayTab.setAttribute("aria-selected", String(isToday));
+  settingsTab.setAttribute("aria-selected", String(!isToday));
   if (isToday) void refreshToday();
-}
-
-async function refreshPacks(selected?: string) {
-  const packs = await invoke<string[]>("list_packs");
-  characterPack.innerHTML = "";
-  for (const name of packs) {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    characterPack.appendChild(opt);
-  }
-  if (selected && packs.includes(selected)) {
-    characterPack.value = selected;
-  }
 }
 
 async function refreshToday() {
@@ -147,10 +190,7 @@ async function load() {
   workMinutes.value = String(cfg.workMinutes);
   observationSeconds.value = String(cfg.observationSeconds);
   reminderScene.value = cfg.reminderScene || "random";
-  displayMaxPx.value = String(cfg.displayMaxPx ?? 96);
   autostart.checked = !!cfg.autostart;
-  apiKey.value = cfg.wanxiang?.apiKey || "";
-  await refreshPacks(cfg.characterPack);
   setTab(currentTab);
 }
 
@@ -163,13 +203,7 @@ document.getElementById("save")!.addEventListener("click", async () => {
       workMinutes: Number(workMinutes.value),
       observationSeconds: Number(observationSeconds.value),
       reminderScene: reminderScene.value || "random",
-      characterPack: characterPack.value,
-      displayMaxPx: Number(displayMaxPx.value) || 96,
       autostart: autostart.checked,
-      wanxiang: {
-        apiKey: apiKey.value.trim() || null,
-        endpoint: null,
-      },
     };
     await invoke("save_app_config", { cfg });
     cachedCfg = cfg;
@@ -183,18 +217,21 @@ document.getElementById("remind")!.addEventListener("click", async () => {
   try {
     await invoke("remind_now");
     setStatus("已触发提醒", "ok");
+    await refreshTimerStatus();
   } catch (e) {
     setStatus(String(e), "error");
   }
 });
 
-document.getElementById("importPack")!.addEventListener("click", async () => {
+togglePause.addEventListener("click", async () => {
   try {
-    const selected = await open({ directory: true, multiple: false });
-    if (!selected || Array.isArray(selected)) return;
-    const name = await invoke<string>("import_pack", { path: selected });
-    await refreshPacks(name);
-    setStatus(`已导入形象包：${name}`, "ok");
+    const current = await invoke<TimerStatus>("get_status");
+    if (current.paused) {
+      await invoke("resume_timer");
+    } else {
+      await invoke("pause_timer");
+    }
+    await refreshTimerStatus();
   } catch (e) {
     setStatus(String(e), "error");
   }
@@ -204,6 +241,15 @@ void listen<{ tab?: string }>("main-ui-open", (e) => {
   const tab = e.payload?.tab === "settings" ? "settings" : "today";
   setTab(tab);
   if (tab === "today") void refreshToday();
+  void refreshTimerStatus();
+});
+
+void listen<TimerStatus>("timer-status", (e) => {
+  renderTimerStatus(e.payload);
 });
 
 void load().catch((e) => setStatus(String(e), "error"));
+void refreshTimerStatus();
+window.setInterval(() => {
+  void refreshTimerStatus();
+}, 1000);

@@ -584,7 +584,12 @@ export function stopSnow() {
   flakes = [];
   lastLayout = null;
   screens = [];
+  spriteCache.clear();
   ctx.clearRect(0, 0, w, h);
+  canvas.width = 1;
+  canvas.height = 1;
+  w = 0;
+  h = 0;
 }
 
 export function setSnowPaused(held: boolean) {

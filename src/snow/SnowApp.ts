@@ -20,6 +20,7 @@ import {
   startRainStreak,
   stopRainStreak,
 } from "./RainStreakRenderer";
+import { releaseCanvas } from "./sceneUtils";
 import { normalizeScene, type ReminderScene, type SnowEventPayload } from "./sceneTypes";
 import {
   isSnowRunning,
@@ -43,6 +44,7 @@ function stopAll() {
   stopRainGlass();
   stopRainStreak();
   stopBlinds();
+  releaseCanvas(canvas);
   activeScene = null;
 }
 

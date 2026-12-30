@@ -9,8 +9,10 @@ async function canvasNonEmpty(page: import("@playwright/test").Page) {
     if (!ctx) return false;
     const { width, height } = c;
     if (width < 8 || height < 8) return false;
-    const data = ctx.getImageData(0, 0, Math.min(width, 64), Math.min(height, 64)).data;
-    for (let i = 3; i < data.length; i += 4) {
+    // Sample the whole canvas, not just the top-left corner: snow and dew are
+    // randomly distributed, so a 64x64 corner can legitimately be empty.
+    const data = ctx.getImageData(0, 0, width, height).data;
+    for (let i = 3; i < data.length; i += 4 * 97) {
       if (data[i] > 8) return true;
     }
     return false;
@@ -119,4 +121,39 @@ test("百叶窗场景先放下再合上", async ({ page }) => {
   });
   expect(late.opaque / late.total).toBeGreaterThan(0.7);
   await page.screenshot({ path: path.join("test-results", "scene-blinds-closing.png") });
+});
+
+test("水帘场景有水流像素", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto("/e2e/fixtures/scene-mock.html?scene=waterFlow");
+  await page.waitForTimeout(1200);
+  expect(await canvasNonEmpty(page)).toBeTruthy();
+  await page.screenshot({ path: path.join("test-results", "scene-water-flow.png") });
+});
+
+test("暂停时画面静止，恢复后继续流动", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto("/e2e/fixtures/scene-mock.html?scene=rainStreak");
+  await page.waitForTimeout(600);
+
+  const fingerprint = () =>
+    page.evaluate(() => {
+      const c = document.getElementById("snow") as HTMLCanvasElement;
+      const ctx = c.getContext("2d")!;
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4 * 37) sum += d[i] + d[i + 1] + d[i + 2] + d[i + 3];
+      return sum;
+    });
+
+  await page.evaluate(() => (window as unknown as { __setRainStreakPaused: (v: boolean) => void }).__setRainStreakPaused(true));
+  await page.waitForTimeout(150);
+  const heldA = await fingerprint();
+  await page.waitForTimeout(500);
+  const heldB = await fingerprint();
+  expect(heldB).toBe(heldA);
+
+  await page.evaluate(() => (window as unknown as { __setRainStreakPaused: (v: boolean) => void }).__setRainStreakPaused(false));
+  await page.waitForTimeout(600);
+  expect(await fingerprint()).not.toBe(heldB);
 });

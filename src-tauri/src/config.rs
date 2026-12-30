@@ -4,40 +4,19 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WanxiangConfig {
-    pub api_key: Option<String>,
-    pub endpoint: Option<String>,
-}
-
-impl Default for WanxiangConfig {
-    fn default() -> Self {
-        Self {
-            api_key: None,
-            endpoint: Some(
-                "https://dashscope.aliyuncs.com/api/v1/services/aigc/text2image/image-synthesis"
-                    .into(),
-            ),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     pub work_minutes: u32,
     pub observation_seconds: u32,
-    /// 休息提醒时飘雪持续秒数（与小猫退场独立）
+    /// 休息提醒时景持续秒数（历史字段，现由观察期决定结束）
     #[serde(default = "default_snow_seconds")]
     pub snow_seconds: u32,
     /// 提醒景致：random | snow | rainGlass | rainStreak | blinds
     #[serde(default = "default_reminder_scene")]
     pub reminder_scene: String,
-    pub character_pack: String,
     /// 桌宠屏上显示边长上限（像素），资源分辨率不变，仅缩放显示
     #[serde(default = "default_display_max_px")]
     pub display_max_px: u32,
     pub autostart: bool,
-    pub wanxiang: WanxiangConfig,
 }
 
 fn default_snow_seconds() -> u32 {
@@ -66,10 +45,8 @@ impl Default for AppConfig {
             observation_seconds: 30,
             snow_seconds: default_snow_seconds(),
             reminder_scene: default_reminder_scene(),
-            character_pack: "default".into(),
             display_max_px: default_display_max_px(),
             autostart: false,
-            wanxiang: WanxiangConfig::default(),
         }
     }
 }
@@ -88,12 +65,8 @@ pub fn daily_stats_path() -> PathBuf {
     app_data_dir().join("daily_rest_stats.json")
 }
 
-pub fn characters_dir() -> PathBuf {
-    app_data_dir().join("characters")
-}
-
 pub fn ensure_dirs() -> Result<(), String> {
-    fs::create_dir_all(characters_dir()).map_err(|e| e.to_string())?;
+    fs::create_dir_all(app_data_dir()).map_err(|e| e.to_string())?;
     Ok(())
 }
 

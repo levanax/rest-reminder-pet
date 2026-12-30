@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capabilities for pet and settings windows",
-  "windows": ["pet", "snow", "settings", "summary"],
+  "description": "Capabilities for scene, summary and settings windows",
+  "windows": ["snow", "settings", "summary"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
@@ -11,9 +11,7 @@
     "core:window:allow-set-position",
     "core:window:allow-set-ignore-cursor-events",
     "core:window:allow-set-always-on-top",
-    "core:window:allow-start-dragging",
     "opener:default",
-    "autostart:default",
-    "dialog:default"
+    "autostart:default"
   ]
 }

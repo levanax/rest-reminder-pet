@@ -7,18 +7,20 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body class="settings-body">
-    <div id="app" class="settings main-shell"></div>
-    <script type="module">
-      import { renderTodayPanel } from "/src/settings/TodayPanel.ts";
-      const root = document.getElementById("app");
-      root.innerHTML = `
-        <h1>Rest Reminder Pet</h1>
+    <div class="app-shell">
+      <header class="app-header">
+        <h1>休息提醒</h1>
         <div class="tabs">
           <button type="button" class="tab active" data-tab="today">今日</button>
           <button type="button" class="tab" data-tab="settings">设置</button>
         </div>
+      </header>
+      <div class="app-body">
         <section class="panel" id="panel-today"></section>
-      `;
+      </div>
+    </div>
+    <script type="module">
+      import { renderTodayPanel } from "/src/settings/TodayPanel.ts";
       renderTodayPanel(
         document.getElementById("panel-today"),
         {

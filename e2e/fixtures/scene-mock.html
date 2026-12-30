@@ -14,8 +14,12 @@
     <script type="module">
       import { startBlinds } from "/src/snow/BlindsRenderer.ts";
       import { startRainGlass } from "/src/snow/RainGlassRenderer.ts";
-      import { startRainStreak } from "/src/snow/RainStreakRenderer.ts";
+      import { startRainStreak, setRainStreakPaused } from "/src/snow/RainStreakRenderer.ts";
+      import { startWaterFlow } from "/src/snow/WaterFlowRenderer.ts";
       import { startSnow } from "/src/snow/SnowRenderer.ts";
+
+      // Expose the renderer's own module instance so e2e can control pause.
+      window.__setRainStreakPaused = (held) => setRainStreakPaused(held);
 
       const params = new URLSearchParams(location.search);
       const scene = params.get("scene") || "snow";
@@ -29,6 +33,9 @@
       } else if (scene === "blinds") {
         startBlinds(canvas);
         window.__scene = "blinds";
+      } else if (scene === "waterFlow") {
+        startWaterFlow(canvas);
+        window.__scene = "waterFlow";
       } else {
         startSnow({
           active: true,
